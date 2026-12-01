@@ -93,7 +93,7 @@ const SPEED_ARC_LEN = 238.76; // 2*pi*38
 // THREE SETUP
 // ============================================================================
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputEncoding = THREE.sRGBEncoding; // r128 color-management API (pre outputColorSpace)
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -106,7 +106,7 @@ const scene = new THREE.Scene();
 const FOG_COLOR = new THREE.Color(0xcf8f73);
 scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0018);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 5000);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.4, 3600);
 
 // ============================================================================
 // SKY — procedural dome shader (atmospheric-scattering style gradient + sun)
@@ -166,7 +166,7 @@ scene.add(sky);
 // ============================================================================
 // LIGHTING
 // ============================================================================
-const sun = new THREE.DirectionalLight(0xffe0b8, 3.1);
+const sun = new THREE.DirectionalLight(0xffe0b8, 2.6);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.near = 1;
@@ -175,17 +175,33 @@ sun.shadow.camera.left = -45;
 sun.shadow.camera.right = 45;
 sun.shadow.camera.top = 45;
 sun.shadow.camera.bottom = -45;
-sun.shadow.bias = -0.0004;
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.05; // kills the banded 'acne' stripes on flat surfaces
 scene.add(sun);
 scene.add(sun.target);
 
-const hemi = new THREE.HemisphereLight(0x8fb3ff, 0x2a2420, 0.55);
+const hemi = new THREE.HemisphereLight(0x8fb3ff, 0x2a2420, 0.30);
 scene.add(hemi);
 
 // ============================================================================
 // POST-PROCESSING — speed vignette + chromatic aberration
 // ============================================================================
-const composer = new THREE.EffectComposer(renderer);
+// The composer renders the scene into an offscreen target. Two things the old
+// setup missed: (1) no multisampling, so every edge was jagged — hence the
+// multisampled target; (2) the target was linear, and the final pass wrote it
+// to the screen without gamma encoding, so the whole image came out dark and
+// contrasty. Marking the target sRGB makes materials encode on the way in.
+const comp_w = Math.floor(window.innerWidth * renderer.getPixelRatio());
+const comp_h = Math.floor(window.innerHeight * renderer.getPixelRatio());
+let composerRT;
+if (renderer.capabilities.isWebGL2 && THREE.WebGLMultisampleRenderTarget) {
+  composerRT = new THREE.WebGLMultisampleRenderTarget(comp_w, comp_h, { format: THREE.RGBAFormat });
+  composerRT.samples = 4;
+} else {
+  composerRT = new THREE.WebGLRenderTarget(comp_w, comp_h, { format: THREE.RGBAFormat });
+}
+composerRT.texture.encoding = THREE.sRGBEncoding;
+const composer = new THREE.EffectComposer(renderer, composerRT);
 composer.addPass(new THREE.RenderPass(scene, camera));
 const fxPass = new THREE.ShaderPass({
   uniforms: { tDiffuse: { value: null }, uIntensity: { value: 0 } },
@@ -345,6 +361,8 @@ window.addEventListener('keydown', (e) => {
     case 'KeyR': resetCar(); break;
     case 'KeyV': debugOn = !debugOn; dom.debug.classList.toggle('show', debugOn); break;
     case 'KeyM': setMuted(!muted); break;
+    case 'BracketLeft': renderer.toneMappingExposure = Math.max(0.2, renderer.toneMappingExposure - 0.1); showToast('exposure ' + renderer.toneMappingExposure.toFixed(2)); break;
+    case 'BracketRight': renderer.toneMappingExposure = Math.min(3, renderer.toneMappingExposure + 0.1); showToast('exposure ' + renderer.toneMappingExposure.toFixed(2)); break;
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -409,6 +427,7 @@ function upgradeToPhysical(std) {
     clearcoat: 0.85,
     clearcoatRoughness: 0.09,
   });
+  phys.envMapIntensity = 1.3;
   addFresnelRim(phys, new THREE.Color(0xffffff), 2.2, 0.20);
   return phys;
 }
@@ -556,16 +575,36 @@ loadAll().then(([carGltf, trackGltf]) => {
     groove.traverse((o) => {
       if (o.isMesh) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
-        mats.forEach((m) => { if (m) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -1; } });
+        mats.forEach((m) => { if (m) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2; } });
       }
     });
   }
+  // Road markings / decals sit on top of the tarmac and z-fight with it:
+  // pull every transparent or alpha-cut layer slightly toward the camera.
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const TEX_KEYS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap'];
+  function polishMaterials(root, envIntensity) {
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach((m) => {
+        if (!m) return;
+        TEX_KEYS.forEach((k) => { if (m[k]) m[k].anisotropy = maxAniso; }); // sharp textures at grazing angles (roads)
+        if (envIntensity !== undefined && 'envMapIntensity' in m) m.envMapIntensity = envIntensity;
+        if ((m.transparent || m.alphaTest > 0) && !m.polygonOffset) {
+          m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -1;
+        }
+      });
+    });
+  }
+  polishMaterials(trackRoot, 0.4);
   scene.add(trackRoot);
 
   // --- car ---
   carBody = carGltf.scene;
   carBody.rotation.y = CONFIG.MODEL_FORWARD_OFFSET;
   enhanceCarMaterials(carBody);
+  polishMaterials(carBody);
 
   carVisual = new THREE.Group();
   carVisual.add(carBody);
@@ -576,6 +615,14 @@ loadAll().then(([carGltf, trackGltf]) => {
   carRig.rotation.y = CONFIG.START_HEADING;
   scene.add(carRig);
 
+  try {
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat));
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(envScene, 0, 0.1, 100).texture;
+    pmrem.dispose();
+    logLine('sky reflections built');
+  } catch (e) { console.warn('env map failed', e); }
   logLine('scene assembled · ' + trackMeshes.length + ' track meshes');
   setStage(92, 'compiling shaders (may freeze a few seconds)');
   setTimeout(() => {
@@ -771,6 +818,7 @@ function updateCamera(dt) {
     camLook.lerp(lookAt, t);
   }
   camera.position.copy(camPos);
+  sky.position.copy(camera.position); // dome stays centred on the viewer
   camera.lookAt(camLook);
 
   const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / CONFIG.MAX_SPEED, 0, 1);
