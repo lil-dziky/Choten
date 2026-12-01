@@ -156,24 +156,61 @@
   </div>
 
   <!--
-    Classic (non-module) scripts on purpose: type="module" and fetch() are
-    both blocked under file:// in Chrome, which is the whole reason this
-    file wouldn't open by double-click before. Plain <script src> tags —
-    local or CDN — are NOT subject to that restriction, so this now works
-    with no local server. The trade-off: an older, pinned three.js release
-    (r128) because current three.js only ships its addons as ES modules;
-    r128's classic examples/js builds still exist on jsdelivr and work the
-    same way for everything this game uses.
+    Classic (non-module) scripts, loaded one after another by this small
+    bootstrap instead of plain <script> tags so the loading screen can say
+    exactly which file failed. (type="module" and fetch() are blocked under
+    file:// in Chrome; plain script loading is not.) three.js is pinned to
+    r128 because it is the newest release with classic non-module addon
+    builds. The model data files are looked for in assets/ first, then next
+    to index.html, so either folder layout works.
   -->
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
-  <!-- car/track models, base64-embedded so there's no local fetch at all -->
-  <script src="assets/car-data.js"></script>
-  <script src="assets/track-data.js"></script>
-  <script src="main.js"></script>
+  <script>
+  (function () {
+    var CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/';
+    var queue = [
+      [CDN + 'build/three.min.js'],
+      [CDN + 'examples/js/loaders/GLTFLoader.js'],
+      [CDN + 'examples/js/shaders/CopyShader.js'],
+      [CDN + 'examples/js/postprocessing/EffectComposer.js'],
+      [CDN + 'examples/js/postprocessing/RenderPass.js'],
+      [CDN + 'examples/js/postprocessing/ShaderPass.js'],
+      ['assets/car-data.js', 'car-data.js'],
+      ['assets/track-data.js', 'track-data.js'],
+      ['main.js', 'assets/main.js']
+    ];
+    var pct = document.getElementById('loaderPct');
+    var log = document.getElementById('loaderLog');
+    var errBox = document.getElementById('loaderErr');
+    var lines = [];
+    function say(t) { lines.push(t); log.textContent = lines.slice(-9).join('\n'); }
+    function fail(tried) {
+      errBox.style.display = 'block';
+      errBox.textContent =
+        "Couldn't load: " + tried.join('  or  ') + "\n\n" +
+        (tried[0].indexOf('http') === 0
+          ? "That's three.js from the jsdelivr CDN - check your internet connection / ad-blocker."
+          : "The file isn't where index.html expects it. Check it is in the repo, the name matches exactly " +
+            "(GitHub is case-sensitive), and that you are opening the GitHub Pages address " +
+            "(https://USER.github.io/REPO/), not the github.com file view or raw.githubusercontent.com.");
+    }
+    function load(i) {
+      if (i >= queue.length) return;
+      tryUrls(queue[i], 0, function () { load(i + 1); });
+    }
+    function tryUrls(urls, k, done) {
+      var u = urls[k], name = u.split('/').pop();
+      pct.textContent = 'loading ' + name + '…';
+      var s = document.createElement('script');
+      s.onload = function () { say('\u2713 ' + name); done(); };
+      s.onerror = function () {
+        say('\u2717 ' + u + ' (not found)');
+        if (k + 1 < urls.length) tryUrls(urls, k + 1, done); else fail(urls);
+      };
+      s.src = u;
+      document.head.appendChild(s);
+    }
+    load(0);
+  })();
+  </script>
 </body>
 </html>
