@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Choten</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0a0b0d;
+    --panel: rgba(12,14,16,0.56);
+    --hairline: rgba(255,255,255,0.09);
+    --text: #e9ebed;
+    --text-dim: #8d949b;
+    --accent: #ff5a36;
+    --warn: #ffc23d;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ height:100%; margin:0; background:var(--bg); overflow:hidden; }
+  body{ font-family:'Space Grotesk', system-ui, sans-serif; color:var(--text); }
+  canvas{ display:block; touch-action:none; }
+
+  #app{ position:fixed; inset:0; }
+
+  /* ---------- loading ---------- */
+  #loader{
+    position:fixed; inset:0; background:var(--bg);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:18px; z-index:50; transition:opacity .5s ease-out;
+  }
+  #loader.hidden{ opacity:0; pointer-events:none; }
+  #loader .mark{ font-size:15px; letter-spacing:.02em; color:var(--text-dim); }
+  #loader .mark b{ color:var(--text); font-weight:600; }
+  #loader .track{ width:240px; height:2px; background:var(--hairline); border-radius:2px; overflow:hidden; }
+  #loader .fill{ height:100%; width:0%; background:var(--accent); transition:width .15s ease-out; }
+  #loader .pct{ font-family:'JetBrains Mono', monospace; font-size:12px; color:var(--text-dim); font-variant-numeric:tabular-nums; }
+  #loader .log{ font-family:'JetBrains Mono', monospace; font-size:11px; line-height:1.7; color:var(--text-dim); width:min(440px,86vw); min-height:6em; white-space:pre-wrap; }
+  #loader .log .ok{ color:var(--text); }
+  #loader .err{ font-family:'JetBrains Mono', monospace; font-size:12px; color:var(--warn); max-width:560px; text-align:center; white-space:pre-wrap; display:none; }
+
+  /* ---------- hud ---------- */
+  #hud{ position:fixed; inset:0; pointer-events:none; z-index:10; opacity:0; transition:opacity .4s ease-out; }
+  #hud.show{ opacity:1; }
+
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--hairline);
+    backdrop-filter: blur(6px);
+    border-radius:10px;
+  }
+
+  #speedCluster{
+    position:absolute; left:20px; bottom:20px;
+    padding:14px 18px; display:flex; align-items:flex-end; gap:16px;
+  }
+  #speedCluster .speed-wrap{ position:relative; width:86px; height:86px; display:flex; align-items:center; justify-content:center; }
+  #speedCluster svg{ position:absolute; inset:0; transform:rotate(-90deg); }
+  #speedCluster .speed-num{ font-family:'JetBrains Mono', monospace; font-weight:700; font-size:26px; font-variant-numeric:tabular-nums; line-height:1; }
+  #speedCluster .speed-unit{ font-size:10px; color:var(--text-dim); margin-top:2px; text-align:center; }
+  #gear{
+    font-family:'JetBrains Mono', monospace; font-weight:700; font-size:30px;
+    width:46px; height:52px; display:flex; align-items:center; justify-content:center;
+    border:1px solid var(--hairline); border-radius:8px; margin-bottom:6px;
+  }
+  #gear.redline{ border-color:var(--accent); color:var(--accent); }
+
+  #gforce{
+    position:absolute; left:134px; bottom:30px;
+    width:40px; height:40px; border:1px solid var(--hairline); border-radius:50%;
+  }
+  #gforce .dot{
+    position:absolute; width:5px; height:5px; border-radius:50%; background:var(--accent);
+    left:50%; top:50%; transform:translate(-50%,-50%);
+  }
+
+  #timer{
+    position:absolute; top:20px; left:20px; padding:9px 14px;
+    font-family:'JetBrains Mono', monospace; font-size:15px; font-variant-numeric:tabular-nums;
+    letter-spacing:.02em;
+  }
+  #timer .label{ font-family:'Space Grotesk',sans-serif; font-size:10px; color:var(--text-dim); margin-right:8px; }
+
+  #hint{
+    position:absolute; left:50%; top:16%; transform:translate(-50%,0);
+    padding:12px 20px; font-size:13px; color:var(--text-dim); text-align:center;
+    transition:opacity .6s ease-out;
+  }
+  #hint b{ color:var(--text); font-weight:500; }
+  #hint.fade{ opacity:0; }
+
+  #toast{
+    position:absolute; left:50%; top:30%; transform:translate(-50%,-6px);
+    padding:8px 16px; font-size:13px; color:var(--warn); opacity:0;
+    transition:opacity .3s ease, transform .3s ease;
+  }
+  #toast.show{ opacity:1; transform:translate(-50%,0); }
+
+  #debug{
+    position:absolute; right:16px; bottom:16px; padding:10px 12px;
+    font-family:'JetBrains Mono', monospace; font-size:11px; line-height:1.6; color:var(--text-dim);
+    display:none; white-space:pre;
+  }
+  #debug.show{ display:block; }
+
+  #muteState{
+    position:absolute; right:16px; top:16px; padding:6px 10px;
+    font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--text-dim);
+    opacity:0; transition:opacity .3s ease;
+  }
+  #muteState.show{ opacity:1; }
+</style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="loader">
+    <div class="mark">loading <b>choten</b></div>
+    <div class="track"><div class="fill" id="loaderFill"></div></div>
+    <div class="pct" id="loaderPct">waiting for scripts…</div>
+    <div class="log" id="loaderLog">waiting for scripts (three.js from CDN, model data)…</div>
+    <div class="err" id="loaderErr"></div>
+  </div>
+
+  <div id="hud">
+    <div id="timer" class="panel"><span class="label">lap</span><span id="timerVal">00:00.00</span></div>
+
+    <div id="hint">
+      <b>WASD</b> drive &nbsp;·&nbsp; <b>space</b> handbrake &nbsp;·&nbsp;
+      <b>C</b> camera &nbsp;·&nbsp; <b>R</b> reset &nbsp;·&nbsp; <b>V</b> telemetry &nbsp;·&nbsp; <b>M</b> mute
+    </div>
+
+    <div id="toast"></div>
+
+    <div id="speedCluster" class="panel">
+      <div class="speed-wrap">
+        <svg viewBox="0 0 86 86">
+          <circle cx="43" cy="43" r="38" fill="none" stroke="var(--hairline)" stroke-width="4"/>
+          <circle id="speedArc" cx="43" cy="43" r="38" fill="none" stroke="var(--accent)" stroke-width="4"
+            stroke-dasharray="238.76" stroke-dashoffset="238.76" stroke-linecap="round"/>
+        </svg>
+        <div style="display:flex; flex-direction:column; align-items:center;">
+          <div class="speed-num" id="speedVal">0</div>
+          <div class="speed-unit">km/h</div>
+        </div>
+      </div>
+      <div id="gear">N</div>
+    </div>
+
+    <div id="gforce"><div class="dot" id="gdot"></div></div>
+
+    <div id="debug" class="panel"></div>
+    <div id="muteState">muted</div>
+  </div>
+
+  <!--
+    Classic (non-module) scripts on purpose: type="module" and fetch() are
+    both blocked under file:// in Chrome, which is the whole reason this
+    file wouldn't open by double-click before. Plain <script src> tags —
+    local or CDN — are NOT subject to that restriction, so this now works
+    with no local server. The trade-off: an older, pinned three.js release
+    (r128) because current three.js only ships its addons as ES modules;
+    r128's classic examples/js builds still exist on jsdelivr and work the
+    same way for everything this game uses.
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+  <!-- car/track models, base64-embedded so there's no local fetch at all -->
+  <script src="assets/car-data.js"></script>
+  <script src="assets/track-data.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
